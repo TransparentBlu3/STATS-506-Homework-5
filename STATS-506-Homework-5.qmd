@@ -1,0 +1,330 @@
+---
+title: "STATS-506-Homework-5"
+subtitle: "https://github.com/TransparentBlu3/STATS-506-Homework-5"
+author: "Yiping Wang"
+format: 
+  html:
+    embed-resources: true
+    code-fold: true
+    code-summary: "Show the code"
+    code-overflow: wrap
+editor: visual
+---
+
+# Problem1
+
+## a.
+
+```{r}
+setClass("waldCI",
+         slots = list(
+           lb    = "numeric",
+           ub    = "numeric",
+           mean  = "numeric",
+           sterr = "numeric",
+           level = "numeric"
+         )
+)
+setValidity("waldCI", function(object){
+  if (length(object@level) != 1 || object@level <= 0 || object@level >= 1 || 
+      any(!is.finite(c(object@level, object@mean, object@sterr, object@lb, object@ub))) ||
+      object@sterr <= 0 || object@lb >= object@ub) {
+    stop(paste("Invalid confidence interval"))
+  }
+  return(TRUE)
+})
+
+custom_waldCI <- function(level, mean, sterr, lb, ub) {
+  if (missing(level)) {
+    stop("Missing 'level'.")
+  }
+  if (!missing(mean) && !missing(sterr) && missing(lb) && missing(ub)) {
+    z <- stats::qnorm((level + 1) / 2)
+    lb <- mean - z * sterr
+    ub <- mean + z * sterr
+  } else if (missing(mean) && missing(sterr) && !missing(lb) && !missing(ub)) {
+    z <- stats::qnorm((level + 1) / 2)
+    mean <- (lb + ub) / 2
+    sterr <- (ub - lb) / (2 * z)
+  } else {
+    stop("Missing (mean, sterr) or (lb, ub)")
+  }
+  
+  object <- new(
+    "waldCI",
+    level = as.numeric(level),
+    mean = as.numeric(mean),
+    sterr = as.numeric(sterr),
+    lb = as.numeric(lb),
+    ub = as.numeric(ub)
+  )
+  
+  validObject(object)
+  return(object)
+}
+
+setMethod("show", "waldCI", function(object) {
+  cat("Level:", object@level, "\n")
+  cat("Mean:", object@mean, "\n")
+  cat("SE:", object@sterr, "\n")
+  cat("CI: [", object@lb, ", ", object@ub, "]\n", sep = "")
+})
+
+setGeneric("lb", function(x) standardGeneric("lb"))
+setGeneric("ub", function(x) standardGeneric("ub"))
+setGeneric("sterr", function(x) standardGeneric("sterr"))
+setGeneric("level", function(x) standardGeneric("level"))
+
+setMethod("lb", "waldCI", function(x) x@lb)
+setMethod("ub", "waldCI", function(x) x@ub)
+setMethod("sterr", "waldCI", function(x) x@sterr)
+setMethod("level", "waldCI", function(x) x@level)
+setMethod("mean", "waldCI", function(x, ...) x@mean)
+
+setGeneric("contains", function(object, x) standardGeneric("contains"))
+setMethod("contains", signature("waldCI", "numeric"),
+          function(object, x) {
+            x >= object@lb & x <= object@ub
+          }
+)
+
+setGeneric("overlap", function(x, y) standardGeneric("overlap"))
+setMethod("overlap", signature("waldCI", "waldCI"),
+          function(x, y) {
+            max(x@lb, y@lb) <= min(x@ub, y@ub)
+          }
+)
+
+setMethod("as.numeric", "waldCI",
+          function(x, ...) c(x@lb, x@ub)
+)
+
+setGeneric("transformCI", function(ci, f) standardGeneric("transformCI"))
+setMethod("transformCI", signature(ci = "waldCI", f = "function"),
+          function(ci, f) {
+            tlb <- f(ci@lb)
+            tub <- f(ci@ub)
+            new_lb <- min(tlb, tub)
+            new_ub <- max(tlb, tub)
+            level <- ci@level
+            z <- stats::qnorm((level + 1) / 2)
+            mean <- (new_lb + new_ub) / 2
+            sterr <- (new_ub - new_lb) / (2 * z)
+            object <- new(
+              "waldCI",
+              level = level,
+              mean = mean,
+              sterr = sterr,
+              lb = new_lb,
+              ub = new_ub
+            )
+            validObject(object)
+            return(object)
+          }
+)
+```
+
+For replacement,
+
+```{r}
+
+#'Function to recalculate mean and standard error after the change of bounds.
+#' 
+#' @param x the CI with modified bounds.
+#' @return the CI with modified bounds and modified mean and standard error.
+
+recalc_from_bounds <- function(x) {
+  z <- stats::qnorm((x@level + 1) / 2)
+  x@mean <- (x@lb + x@ub) / 2
+  x@sterr <- (x@ub - x@lb) / (2 * z)
+  return(x)
+}
+
+#'Function to recalculate bounds after the change of mean or standard error.
+#' 
+#' @param x the CI with modified mean or standard error.
+#' @return the CI with modified bounds and modified mean and standard error.
+
+recalc_from_mean_se <- function(x) {
+  z <- stats::qnorm((x@level + 1) / 2)
+  x@lb <- x@mean - z * x@sterr
+  x@ub <- x@mean + z * x@sterr
+  return(x)
+}
+
+setGeneric("lb<-", function(x, value) standardGeneric("lb<-"))
+setGeneric("ub<-", function(x, value) standardGeneric("ub<-"))
+setGeneric("mean<-", function(x, value) standardGeneric("mean<-"))
+setGeneric("sterr<-", function(x, value) standardGeneric("sterr<-"))
+setGeneric("level<-", function(x, value) standardGeneric("level<-"))
+
+setMethod("lb<-", signature(x = "waldCI", value = "numeric"),
+          function(x, value) {
+            x@lb <- as.numeric(value)
+            x <- recalc_from_bounds(x)
+            validObject(x)
+            return(x)
+          }
+)
+setMethod("ub<-", signature(x = "waldCI", value = "numeric"),
+          function(x, value) {
+            x@ub <- as.numeric(value)
+            x <- recalc_from_bounds(x)
+            validObject(x)
+            return(x)
+          }
+)
+setMethod("mean<-", signature(x = "waldCI", value = "numeric"),
+          function(x, value) {
+            x@mean <- as.numeric(value)
+            x <- recalc_from_mean_se(x)
+            validObject(x)
+            return(x)
+          }
+)
+setMethod("sterr<-", signature(x = "waldCI", value = "numeric"),
+          function(x, value) {
+            x@sterr <- as.numeric(value)
+            x <- recalc_from_mean_se(x)
+            validObject(x)
+            return(x)
+          }
+)
+setMethod("level<-", signature(x = "waldCI", value = "numeric"),
+          function(x, value) {
+            x@level <- as.numeric(value)
+            x <- recalc_from_mean_se(x)
+            validObject(x)
+            return(x)
+          }
+)
+```
+
+## b. 
+
+```{r}
+ci1 <- custom_waldCI(lb = 17.2, ub = 24.7, level = 0.95)
+ci2 <- custom_waldCI(mean = 13, sterr = 2.5, level = 0.99)
+ci3 <- custom_waldCI(lb = 27.43, ub = 39.22, level = 0.75)
+
+as.numeric(ci1)
+as.numeric(ci2)
+as.numeric(ci3)
+lb(ci2)
+ub(ci2)
+mean(ci1)
+sterr(ci3)
+level(ci2)
+lb(ci2) <- 10.5
+mean(ci3) <- 34
+level(ci3) <- .8
+contains(ci1, 17)
+contains(ci3, 44)
+overlap(ci1, ci2)
+eci1 <- transformCI(ci1, sqrt)
+eci1
+mean(transformCI(ci2, log))
+```
+
+## c.
+
+```{r, error = TRUE}
+custom_waldCI(level = 0.95, mean = 0, sterr = -1)
+
+custom_waldCI(level = 0.95, lb = 2, ub = 1)
+
+custom_waldCI(level = 0.95, lb = -Inf, ub = 0)
+
+custom_waldCI(level = 0.95, lb = 0, ub = Inf)
+
+lb(ci1) <- ub(ci1)
+```
+
+# Problem 3
+
+```{r}
+library(tidyverse)
+library(plotly)
+
+covid_df <- read.csv("us-states.csv")
+covid_df$date <- as.Date(covid_df$date)
+```
+
+## a.
+
+```{r}
+covid_us <- covid_df %>%
+  group_by(date)%>%
+  summarise(total_newcases = sum(cases))
+plot_ly(covid_us, x = ~ date, y = ~ total_newcases, type = "scatter", mode = "lines") |>
+  layout(yaxis = list(title = "Total New Cases"))
+```
+
+From the plot on total new cases vs. date, there were 1 major spike and 4 minor spikes.
+
+```{r}
+plot_ly(covid_df, x = ~ date, y = ~ cases_avg, type = "scatter", mode = "lines") |>
+  layout(yaxis = list(title = "Average New Cases"))
+```
+
+However, if we plot the average instead of the total, we can find 4 major spikes and 3 minor spikes for the time duration.
+
+## b.
+
+```{r}
+covid_df1 <- covid_df %>%
+  group_by(state) %>%
+  summarise(cases_overall_population = sum(cases_avg_per_100k))
+covid_df1$state[which.max(covid_df1$cases_overall_population)]
+covid_df1$state[which.min(covid_df1$cases_overall_population)]
+plot_ly(covid_df[covid_df$state == "Rhode Island", ], x = ~ date, y = ~ cases_avg_per_100k, type = "scatter", mode = "lines") |>
+  layout(
+    title = "Figure 1. Rhode Island's New Cases Average per 100k population vs. Date", 
+    yaxis = list(title = "New Cases Average per 100k",
+                 range = c(min(covid_df$cases_avg_per_100k), max(covid_df$cases_avg_per_100k)))
+  )
+plot_ly(covid_df[covid_df$state == "Maine", ], x = ~ date, y = ~ cases_avg_per_100k, type = "scatter", mode = "lines") |>
+  layout(
+    title = "Figure 2. Maine's New Cases Average per 100k population vs. Date",
+    yaxis = list(title = "New Cases Average per 100k",
+                 range = c(min(covid_df$cases_avg_per_100k), max(covid_df$cases_avg_per_100k)))
+  )
+```
+
+We should first find which state had the maximum average cases per population over time and the state with the minimum of that. After that is done, we can see that the maximum was Rhode Island and the minimum was Maine.
+
+Comparing figure 1 to figure 2, we can see that the peaks are much higher for figure 2 at all local extremes. The difference between number of cases is most obvious when it reaches 2022 that Rhode Island had a peak of around 500 new cases per 100 k population while Maine only had approximately 80 at its maximum. Also, figure 2 had a small peak in 2020 whereas figure 1 was all time flat in 2020.
+
+## c.
+
+```{r}
+covid20 <- covid_df %>%
+  filter(year(date) == 2020) %>%
+  select(state, date, cases_avg_per_100k)
+
+plot_ly(covid20, x = ~ date, y = ~ cases_avg_per_100k, color = ~ state,
+        type = "scatter", mode = "lines",
+        text = ~ state
+) |>
+  layout(
+    yaxis = list(title = "COVID cases per 100k")
+  )
+```
+
+We are finding the first couple of states that experienced earliest peaks, so we can limit the dates to be in year 2020. Plotting everything out is not that helpful since the graphs just overlap and the precise date of encounter of the states to their first peak is hardly seen, so we will then filter out some later months that states have already encounter their first peak of covid cases.
+
+Also, we will set a threshold of 20 to identify those peaks.
+
+```{r}
+covid20_above20 <- covid20 %>%
+  filter(month(date) %in% c(3, 4, 5) & cases_avg_per_100k > 20)
+plot_ly(covid20_above20, x = ~ date, y = ~ cases_avg_per_100k, color = ~ state, 
+        type = "scatter", mode = "lines",
+        text = ~ state
+) |>
+  layout(
+    yaxis = list(title = "COVID cases per 100k")
+  )
+```
+
+Last, we can see that the first five states to experience covid in a substantial way are New York, New Jersey, Guam, Louisiana, and Rhode Island.
